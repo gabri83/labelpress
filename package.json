@@ -1,0 +1,12 @@
+{
+  "name": "labelpress",
+  "private": true,
+  "description": "Tests only. The app itself is index.html and needs no install or build.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "jsqr": "1.4.0"
+  }
+}
