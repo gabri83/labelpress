@@ -21,6 +21,8 @@ DYMO Label v8 is a 32-bit-era app that breaks on recent macOS and Apple Silicon,
 - **Allergen bolding** for UK/EU food labels (Ingredients type) — auto-bolds the 14 FSA allergens (egg, soya, milk, wheat, nuts…) and common foods made from them (butter, cheese, cream, yoghurt, whey, semolina, couscous…), or bold any words yourself with `**double asterisks**`. Plant-based look-alikes are left alone: *cocoa butter*, *coconut milk*, *cream of tartar*.
 - **Dates** — `{today}` prints today's date and `{today+30}` the date in 30 days (also `+2w`, `+6m`, `-1`), e.g. `Best before {today+30}`. Handy in a saved recipe.
 - **Copies** — print several of the same label in one go (or several of each, with an address list).
+- **QR codes** — `{qr:https://…}` adds a QR code on the right of the label (up to 213 characters). Built in, no library or internet needed.
+- **Sender line** (Address type) — a small return address printed above every address, with a rule under it.
 - **Address lists** (Address type) — load a `.csv` or `.xlsx`, tick the rows you want, and print one label per row (see below).
 - Left / centre / right alignment, adjustable margin.
 - Remembers your last label of each type between sessions.
@@ -32,6 +34,7 @@ Every label type has its own saved list: **Address book**, **Saved recipes** and
 
 - Type the label, then click **Save**. The name defaults to the first line (the recipient, for an address); type a different one in the name box if you like.
 - Click a saved entry to load it into the Text box. Edit it and click **Save** again to update it.
+- **Tick** entries to print several at once: the Print buttons then print the ticked entries (times **Copies**) instead of the Text box. **Tick all** / **Untick all** apply to the entries shown.
 - Click **×** to delete an entry. A search box appears once a list has more than six entries.
 
 Saved items live in this browser's local storage only. They are tied to this browser and to where `index.html` sits on disk, so moving the file or clearing site data loses them. Use **Export backup** to download everything as one `.json` file, and **Import backup** to load it back (entries with the same name are replaced).
@@ -79,9 +82,19 @@ Open `index.html` in Chrome, Edge, or Safari. Then:
 
 LabelPress depends on your OS still having a working print driver for the printer. For the 400 Turbo that driver is currently provided by CUPS/the system. If a future OS release removes it, no design app can bring the printer back — that's a hardware-support limit, not something this tool controls.
 
+## Tests
+
+The app needs no install, but its behaviour is covered by browser tests (Playwright, Chromium): label types, allergen rules, dates, saved items, address lists, the sender line, QR codes (decoded with an independent reader) and the USB raster bytes. They run on every push and pull request in GitHub Actions. To run them yourself:
+
+```bash
+npm install
+npx playwright install chromium
+npm test
+```
+
 ## Contributing
 
-It's one file — `index.html`. Roll presets live in the `ROLLS` array, the allergen list in `ALLERGENS`, and each label type's defaults in `MODES` / `DEFAULTS`, all near the top of the `<script>`. PRs welcome.
+It's one file — `index.html`. Roll presets live in the `ROLLS` array, the allergen list in `ALLERGENS`, and each label type's defaults in `MODES` / `DEFAULTS`, all near the top of the `<script>`. Please run `npm test` before sending a PR. PRs welcome.
 
 ## License
 

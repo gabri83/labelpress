@@ -61,6 +61,7 @@
   .rows .item.on{background:var(--bg)}
   .rows .item button{border:0;border-radius:0;background:none;padding:6px 9px;font-size:12.5px;
     text-align:left;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rows .item input{flex:none;align-self:center;margin:0 0 0 9px;width:15px;height:15px;accent-color:var(--accent)}
   .rows .item .del{flex:none;color:var(--muted);font-size:15px;line-height:1;padding:6px 10px}
   .rows .item .del:hover{color:#dc2626}
   .rows .item small{color:var(--muted);margin-left:6px}
@@ -73,7 +74,10 @@
   .scaler{transform-origin:top left;margin:0 auto}
   .label{background:#fff;color:#000;box-shadow:0 0 0 1px #d4d4d8;overflow:hidden;
     display:flex;font-family:Arial,Helvetica,sans-serif}
-  .label .inner{width:100%;display:flex;flex-direction:column}
+  .label .inner{flex:1;min-width:0;display:flex;flex-direction:column}
+  .label .sender{font-size:.7em;padding-bottom:.2em;margin-bottom:.3em;border-bottom:.25mm solid #000}
+  .label .qr{flex:none;display:flex;align-items:center;margin-left:1.5mm}
+  .label .qr svg{display:block;width:100%;height:auto}
   .label strong{font-weight:700}
   @media print{
     header,.panel,.stage>.dims,.scaler{all:unset}
@@ -135,6 +139,10 @@
       <label class="f" id="savedTitle" for="savedFilter">Address book</label>
       <input type="text" id="savedFilter" placeholder="Search…" hidden>
       <div class="rows" id="savedRows" hidden></div>
+      <div class="btns minor" id="savedPick" hidden>
+        <button id="savedAll">Tick all</button>
+        <button id="savedNone">Untick all</button>
+      </div>
       <div class="btns save">
         <input type="text" id="savedName" placeholder="Name (default: first line)">
         <button id="savedSave">Save</button>
@@ -170,7 +178,14 @@
       <label class="f" for="text">Text</label>
       <textarea id="text" spellcheck="false"></textarea>
       <div class="hint" id="textHint">Wrap words in <code>**double asterisks**</code> to bold them manually.
-        <code>{today}</code> prints today's date; <code>{today+30}</code> the date in 30 days (also <code>+2w</code>, <code>+6m</code>).</div>
+        <code>{today}</code> prints today's date; <code>{today+30}</code> the date in 30 days (also <code>+2w</code>, <code>+6m</code>).
+        <code>{qr:https://…}</code> adds a QR code on the right.</div>
+    </div>
+
+    <div id="senderRow">
+      <label class="f" for="sender">Sender line</label>
+      <input type="text" id="sender" placeholder="From: your name, street, postcode">
+      <div class="hint">Printed small above every address, with a rule under it. Leave empty for none.</div>
     </div>
 
     <label class="chk" id="allergenRow"><input type="checkbox" id="allergen" checked> Auto-bold UK allergens (egg, soya, milk, wheat…)</label>
@@ -216,7 +231,7 @@
   </div>
 
   <div class="stage">
-    <div class="scaler"><div class="label" id="label"><div class="inner" id="inner"><div id="content"></div></div></div></div>
+    <div class="scaler"><div class="label" id="label"><div class="inner" id="inner"><div id="content"></div></div><div class="qr" id="qr" hidden></div></div></div>
     <div id="batch"></div>
     <div class="dims" id="fitInfo"></div>
   </div>
@@ -253,6 +268,134 @@ const ALLERGENS = [
   "sulphites?","sulphur dioxide","sulfites?"];
 const ALLERGEN_RE = new RegExp("\\b(?:"+ALLERGENS.join("|")+")\\b","gi");
 
+/* ---- QR code encoder: byte mode (UTF-8), error correction level M,
+   versions 1–10, so up to 213 bytes, plenty for a web address.
+   Follows ISO/IEC 18004; no library. ---- */
+const QR_BLOCKS = [null,       // per version: [EC codewords per block, [blocks, data codewords]…]
+  [10,[1,16]],[16,[1,28]],[26,[1,44]],[18,[2,32]],[24,[2,43]],
+  [16,[4,27]],[18,[4,31]],[22,[2,38],[2,39]],[22,[3,36],[2,37]],[26,[4,43],[1,44]]];
+const QR_ALIGN = [null,[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50]];
+const GF_EXP=new Uint8Array(512), GF_LOG=new Uint8Array(256);
+for(let i=0,v=1;i<255;i++){ GF_EXP[i]=v; GF_LOG[v]=i; v<<=1; if(v&0x100) v^=0x11d; }
+for(let i=255;i<512;i++) GF_EXP[i]=GF_EXP[i-255];
+const gfMul=(a,b)=>a&&b ? GF_EXP[GF_LOG[a]+GF_LOG[b]] : 0;
+
+/* Reed–Solomon error correction codewords for one block */
+function rsEC(data,n){
+  let g=[1];
+  for(let i=0;i<n;i++){
+    const ng=new Array(g.length+1).fill(0);
+    g.forEach((c,j)=>{ ng[j]^=c; ng[j+1]^=gfMul(c,GF_EXP[i]); });
+    g=ng;
+  }
+  const r=new Array(n).fill(0);
+  for(const d of data){
+    const f=d^r.shift(); r.push(0);
+    for(let j=0;j<n;j++) r[j]^=gfMul(g[j+1],f);
+  }
+  return r;
+}
+
+function qrPenalty(M){
+  const n=M.length, lines=[]; let p=0, dark=0;
+  for(let y=0;y<n;y++) lines.push(M[y].map(Number).join(""));
+  for(let x=0;x<n;x++) lines.push(M.map(r=>+r[x]).join(""));
+  for(const l of lines){
+    for(const run of l.match(/0{5,}|1{5,}/g)||[]) p+=run.length-2;
+    p+=40*(l.match(/(?=10111010000|00001011101)/g)||[]).length;
+  }
+  for(let y=0;y<n;y++) for(let x=0;x<n;x++){
+    if(M[y][x]) dark++;
+    if(x<n-1&&y<n-1){ const c=M[y][x]; if(c===M[y][x+1]&&c===M[y+1][x]&&c===M[y+1][x+1]) p+=3; }
+  }
+  return p+10*Math.floor(Math.abs(dark*20/(n*n)-10));
+}
+
+/* text → square boolean matrix (true = dark), or null if it is too long */
+function qrEncode(str){
+  const bytes=[...new TextEncoder().encode(str)];
+  let ver=1, cap=0;
+  for(;ver<=10;ver++){
+    cap=QR_BLOCKS[ver].slice(1).reduce((s,g)=>s+g[0]*g[1],0);
+    if(4+(ver<10?8:16)+bytes.length*8 <= cap*8) break;
+  }
+  if(ver>10) return null;
+  const bits=[], put=(v,n)=>{ for(let i=n-1;i>=0;i--) bits.push((v>>>i)&1); };
+  put(4,4); put(bytes.length,ver<10?8:16); bytes.forEach(b=>put(b,8));
+  put(0,Math.min(4,cap*8-bits.length));
+  while(bits.length%8) bits.push(0);
+  const data=[];
+  for(let i=0;i<bits.length;i+=8) data.push(bits.slice(i,i+8).reduce((a,b)=>a*2+b,0));
+  for(let pad=0xec; data.length<cap; pad^=0xec^0x11) data.push(pad);
+
+  // split into blocks, add error correction, interleave
+  const [ecn,...groups]=QR_BLOCKS[ver], blocks=[]; let k=0;
+  groups.forEach(([cnt,len])=>{ for(let i=0;i<cnt;i++){ const d=data.slice(k,k+=len); blocks.push([d,rsEC(d,ecn)]); } });
+  const cw=[];
+  for(let i=0;i<Math.max(...blocks.map(b=>b[0].length));i++) blocks.forEach(b=>{ if(i<b[0].length) cw.push(b[0][i]); });
+  for(let i=0;i<ecn;i++) blocks.forEach(b=>cw.push(b[1][i]));
+
+  // function patterns
+  const n=17+4*ver, M=[...Array(n)].map(()=>Array(n).fill(false)), F=M.map(r=>r.slice());
+  const set=(x,y,d)=>{ M[y][x]=d; F[y][x]=true; };
+  for(let i=0;i<n;i++){ set(6,i,i%2===0); set(i,6,i%2===0); }
+  [[3,3],[n-4,3],[3,n-4]].forEach(([cx,cy])=>{
+    for(let dy=-4;dy<=4;dy++) for(let dx=-4;dx<=4;dx++){
+      const x=cx+dx, y=cy+dy, d=Math.max(Math.abs(dx),Math.abs(dy));
+      if(x>=0&&x<n&&y>=0&&y<n) set(x,y,d!==2&&d!==4);
+    }
+  });
+  const al=QR_ALIGN[ver], L=al.length;
+  for(let i=0;i<L;i++) for(let j=0;j<L;j++){
+    if((i===0&&j===0)||(i===0&&j===L-1)||(i===L-1&&j===0)) continue;
+    for(let dy=-2;dy<=2;dy++) for(let dx=-2;dx<=2;dx++) set(al[i]+dx,al[j]+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);
+  }
+  const format=mask=>{     // level M = 00, then the mask number, BCH-protected
+    let r=mask; for(let i=0;i<10;i++) r=(r<<1)^((r>>>9)*0x537);
+    const b=((mask<<10)|r)^0x5412, bit=i=>((b>>>i)&1)===1;
+    for(let i=0;i<=5;i++) set(8,i,bit(i));
+    set(8,7,bit(6)); set(8,8,bit(7)); set(7,8,bit(8));
+    for(let i=9;i<15;i++) set(14-i,8,bit(i));
+    for(let i=0;i<8;i++) set(n-1-i,8,bit(i));
+    for(let i=8;i<15;i++) set(8,n-15+i,bit(i));
+    set(8,n-8,true);
+  };
+  format(0);
+  if(ver>=7){
+    let r=ver; for(let i=0;i<12;i++) r=(r<<1)^((r>>>11)*0x1f25);
+    const b=(ver<<12)|r;
+    for(let i=0;i<18;i++){ const d=((b>>>i)&1)===1, a=n-11+i%3, c=Math.floor(i/3); set(a,c,d); set(c,a,d); }
+  }
+
+  // data, zig-zagging up and down two columns at a time
+  let i=0;
+  for(let right=n-1;right>=1;right-=2){
+    if(right===6) right=5;
+    for(let v=0;v<n;v++) for(let j=0;j<2;j++){
+      const x=right-j, y=((right+1)&2)===0 ? n-1-v : v;
+      if(!F[y][x] && i<cw.length*8){ M[y][x]=((cw[i>>>3]>>>(7-(i&7)))&1)===1; i++; }
+    }
+  }
+
+  // try all 8 masks, keep the one easiest to scan
+  const MASKS=[(x,y)=>(x+y)%2===0,(x,y)=>y%2===0,(x,y)=>x%3===0,(x,y)=>(x+y)%3===0,
+    (x,y)=>(Math.floor(x/3)+Math.floor(y/2))%2===0,(x,y)=>x*y%2+x*y%3===0,
+    (x,y)=>(x*y%2+x*y%3)%2===0,(x,y)=>((x+y)%2+x*y%3)%2===0];
+  const flip=m=>{ for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(!F[y][x]&&MASKS[m](x,y)) M[y][x]=!M[y][x]; };
+  let best=0, bestP=Infinity;
+  for(let m=0;m<8;m++){ flip(m); format(m); const p=qrPenalty(M); if(p<bestP){ bestP=p; best=m; } flip(m); }
+  flip(best); format(best);
+  return M;
+}
+let qrMemo={s:null,M:null};
+const qrCode = s => qrMemo.s===s ? qrMemo.M : (qrMemo={s,M:qrEncode(s)}).M;
+const QR_QUIET=2;   // light modules around the code
+function qrSVG(M){
+  const n=M.length+2*QR_QUIET; let d="";
+  M.forEach((row,y)=>row.forEach((on,x)=>{ if(on) d+="M"+(x+QR_QUIET)+" "+(y+QR_QUIET)+"h1v1h-1z"; }));
+  return '<svg viewBox="0 0 '+n+" "+n+'" shape-rendering="crispEdges" aria-label="QR code"><path d="'+d+'"/></svg>';
+}
+
 const $ = id => document.getElementById(id);
 const rollSel=$("roll"), text=$("text"), label=$("label"), inner=$("inner"), content=$("content");
 let align="left";
@@ -271,7 +414,7 @@ rollSel.value=1; // default 89×36
 
 const DEFAULT_TEXT =
 "Consulate General of Italy\nPassport Office\n83-86 Farringdon St.\nEC4A 4BL – London";
-const BASE = {cw:"89",ch:"36",size:7,margin:"1.5",autofit:true,rotate:true};
+const BASE = {cw:"89",ch:"36",size:7,margin:"1.5",autofit:true,rotate:true,sender:""};
 const DEFAULTS = {
   address:     {roll:"1",align:"left",text:DEFAULT_TEXT},
   ingredients: {roll:"3",align:"left",text:"**Lemon Drizzle Cake**\nIngredients: wheat flour, sugar, butter (milk), "+
@@ -341,9 +484,26 @@ function fillDates(s){
   });
 }
 
-function labelText(){
-  return fillDates(list&&list.rows.length ? merge(text.value,list.rows[activeRow]) : text.value);
+let printText=null;   // a ticked saved entry being printed, instead of the Text box
+
+/* what goes on the label: small sender line, main text, and an optional QR code.
+   The first {qr:…} becomes the code; a line holding only that field is dropped. */
+function labelParts(){
+  const raw = printText!=null ? printText
+    : list&&list.rows.length ? merge(text.value,list.rows[activeRow]) : text.value;
+  let qr=null; const lines=[];
+  fillDates(raw).split("\n").forEach(l=>{
+    if(!/\{qr:/i.test(l)){ lines.push(l); return; }
+    const t=l.replace(/\{qr:([^{}]*)\}/gi,(m,v)=>{ v=v.trim(); if(v&&qr==null) qr=v; return ""; });
+    if(t.trim()) lines.push(t.replace(/\s+$/,""));
+  });
+  const sender = mode==="address" ? fillDates($("sender").value.trim()) : "";
+  return {sender, body:lines.join("\n"), qr};
 }
+
+/* QR code: square on the right, as tall as the label allows, at most 45% of its width */
+const QR_GAP=1.5;   // mm between text and code
+const qrSideMM = (W,H,m) => Math.max(5, Math.min(H-2*m, (W-2*m)*0.45));
 
 function draw(){
   const [W,H] = currentRoll();
@@ -353,7 +513,12 @@ function draw(){
   label.style.padding = m+"mm";
   inner.style.textAlign = align;
   inner.style.justifyContent = "center"; // vertical centering
-  content.innerHTML = renderText(labelText());
+  const parts = labelParts(), qb=$("qr");
+  content.innerHTML = (parts.sender ? '<div class="sender">'+renderText(parts.sender)+"</div>" : "")
+    + renderText(parts.body);
+  const Q = parts.qr ? qrCode(parts.qr) : null;
+  qb.hidden = !Q;
+  if(Q){ qb.innerHTML=qrSVG(Q); qb.style.width=qrSideMM(W,H,m)+"mm"; }
   $("pagesize").textContent = "@page{size:"+W+"mm "+H+"mm;margin:0}";
   $("dimLabel").textContent = W+" × "+H+" mm";
 
@@ -366,11 +531,13 @@ function draw(){
     while(!fits() && p>3){ p-=0.5; applyPt(p); }
     $("fitInfo").textContent = p<pt ? ("Shrunk to "+p+" pt to fit.")
       : (fits()? "Fits at "+p+" pt." : "");
+    if(parts.qr&&!Q) $("fitInfo").textContent+=" ⚠ QR text too long (max 213 characters).";
     $("size").value = p;
   } else {
     $("size").value = pt;
     $("fitInfo").textContent = fits() ? "Fits at "+pt+" pt."
       : "⚠ Overflows at "+pt+" pt — enable Auto-fit or lower the size.";
+    if(parts.qr&&!Q) $("fitInfo").textContent+=" ⚠ QR text too long (max 213 characters).";
   }
 
   // scale the preview to fit the stage (screen only; print uses real mm)
@@ -391,7 +558,7 @@ function setAlign(v){
 }
 
 // events
-[rollSel,text,$("allergen"),$("size"),$("margin"),$("autofit"),$("cw"),$("ch")]
+[rollSel,text,$("allergen"),$("size"),$("margin"),$("autofit"),$("cw"),$("ch"),$("sender")]
   .forEach(el=>el.addEventListener("input",()=>{
     if(el===$("size")) reqSize=parseFloat($("size").value)||7;
     syncCustom(); draw(); persist();
@@ -405,7 +572,7 @@ $("copies").addEventListener("input",()=>counts());
 
 $("printBtn").addEventListener("click",async()=>{
   const n=copies();
-  if(!list && n===1){ draw(); window.print(); return; }
+  if(!list && !ticked.size && n===1){ draw(); window.print(); return; }
   // fitted copies of the label (per selected row, for a list), each on its own page
   const batch=$("batch"); batch.textContent="";
   const add=()=>{ for(let k=0;k<n;k++){
@@ -413,7 +580,7 @@ $("printBtn").addEventListener("click",async()=>{
     c.removeAttribute("id"); c.querySelectorAll("[id]").forEach(e=>e.removeAttribute("id"));
     batch.appendChild(c);
   }};
-  if(list) await eachSelected(add); else { draw(); add(); }
+  await eachLabel(add);
   document.body.classList.add("batch"); window.print();
 });
 window.addEventListener("afterprint",()=>{ document.body.classList.remove("batch"); $("batch").textContent=""; });
@@ -552,12 +719,23 @@ function renderRows(){
 }
 
 function counts(){
-  const n=list?list.sel.size:0, total=(list?n:1)*copies(), s=total===1?"":"s";
-  $("printBtn").textContent=list||total>1 ? "Print "+total+" label"+s+"…" : "Print / Save as PDF…";
+  const n=list?list.sel.size:0, picks=tickedItems().length;
+  const total=(list?n:picks||1)*copies(), s=total===1?"":"s";
+  $("printBtn").textContent=list||picks||total>1 ? "Print "+total+" label"+s+"…" : "Print / Save as PDF…";
   $("printBtn").disabled=!!list&&!n;
-  $("usbPrint").textContent=list||total>1 ? "Print "+total+" via USB" : "Print via USB";
+  $("usbPrint").textContent=list||picks||total>1 ? "Print "+total+" via USB" : "Print via USB";
   $("listInfo").textContent=list ? list.name+": "+n+" of "+list.rows.length+" selected. Tick a row to preview it."
     : LIST_HINT;
+}
+
+/* every label to print: the list's ticked rows, else the ticked saved entries,
+   else the Text box. Each is drawn and fitted in the preview, then fn() runs. */
+async function eachLabel(fn){
+  if(list) return eachSelected(fn);
+  const picks=tickedItems();
+  if(!picks.length){ draw(); return fn(); }
+  try{ for(const it of picks){ printText=it.text; draw(); await fn(); } }
+  finally{ printText=null; draw(); }
 }
 
 /* fit and draw each selected row in file order, then put the preview back */
@@ -586,7 +764,8 @@ let profiles={};      // mode → last settings used for that label type
 
 function snapshot(){
   return {roll:rollSel.value,cw:$("cw").value,ch:$("ch").value,text:list?plainText:text.value,
-    size:reqSize,margin:$("margin").value,autofit:$("autofit").checked,align,rotate:$("usbRotate").checked};
+    size:reqSize,margin:$("margin").value,autofit:$("autofit").checked,align,rotate:$("usbRotate").checked,
+    sender:$("sender").value};
 }
 function applyProfile(p){
   const q=Object.assign({},BASE,DEFAULTS[mode]);
@@ -595,6 +774,7 @@ function applyProfile(p){
   $("cw").value=q.cw; $("ch").value=q.ch; text.value=q.text;
   reqSize=parseFloat(q.size)||7; $("size").value=reqSize; $("margin").value=q.margin;
   $("autofit").checked=!!q.autofit; $("usbRotate").checked=!!q.rotate; setAlign(q.align);
+  $("sender").value=q.sender;
 }
 function persist(){
   try{
@@ -606,6 +786,7 @@ function showMode(){
   document.querySelectorAll("#mode button").forEach(x=>x.setAttribute("aria-pressed", x.dataset.v===mode));
   $("listSection").hidden = mode!=="address";
   $("allergenRow").hidden = mode!=="ingredients";
+  $("senderRow").hidden = mode!=="address";
   $("savedTitle").textContent = MODES[mode].saved;
   $("savedFilter").value=""; $("savedInfo").textContent="";
   $("savedName").value=""; renderSaved();
@@ -614,12 +795,15 @@ function setMode(m){
   if(m===mode) return;
   if(list) clearList();           // an address list belongs to the Address type
   profiles[mode]=snapshot();
+  ticked.clear();
   mode=m; applyProfile(profiles[m]); showMode(); syncCustom(); draw(); persist();
 }
 document.querySelectorAll("#mode button").forEach(b=>b.addEventListener("click",()=>setMode(b.dataset.v)));
 
 /* ---- saved addresses / recipes / labels, kept in this browser ---- */
 let saved={address:[],ingredients:[],general:[]};
+const ticked=new Set();   // lower-cased names of saved entries ticked for printing
+const tickedItems = () => list ? [] : saved[mode].filter(it=>ticked.has(it.name.toLowerCase()));
 const validItem = it => it && typeof it.name==="string" && typeof it.text==="string" && it.name.trim();
 
 function storeSaved(){
@@ -637,7 +821,11 @@ function renderSaved(){
     const flat=it.text.replace(/\*\*/g,"").replace(/\s*\n\s*/g,", ");
     if(q && !(it.name+" "+flat).toLowerCase().includes(q)) return;
     const row=document.createElement("div"), load=document.createElement("button"),
-          del=document.createElement("button"), sm=document.createElement("small");
+          del=document.createElement("button"), sm=document.createElement("small"),
+          cb=document.createElement("input"), key=it.name.toLowerCase();
+    cb.type="checkbox"; cb.checked=ticked.has(key); cb.title="Tick to print "+it.name;
+    cb.setAttribute("aria-label","Print "+it.name);
+    cb.addEventListener("change",()=>{ cb.checked ? ticked.add(key) : ticked.delete(key); tickNote(); });
     row.className="item"+(it.name.toLowerCase()===cur?" on":"");
     load.style.flex="1"; load.title=it.text.replace(/\*\*/g,"");
     sm.textContent=flat.startsWith(it.name) ? flat.slice(it.name.length).replace(/^[,\s]+/,"") : flat;
@@ -650,12 +838,13 @@ function renderSaved(){
     del.setAttribute("aria-label","Delete "+it.name);
     del.addEventListener("click",()=>{
       if(!confirm("Delete “"+it.name+"” from "+MODES[mode].saved.toLowerCase()+"?")) return;
-      saved[mode].splice(i,1); storeSaved(); renderSaved();
-      $("savedInfo").textContent="Deleted “"+it.name+"”.";
+      saved[mode].splice(i,1); ticked.delete(key); storeSaved(); renderSaved();
+      $("savedInfo").textContent="Deleted “"+it.name+"”."; counts();
     });
-    row.append(load,del); box.appendChild(row);
+    row.append(cb,load,del); box.appendChild(row);
   });
   $("savedRows").hidden=!box.children.length;
+  $("savedPick").hidden=items.length<2;
   if(!items.length && !$("savedInfo").textContent)
     $("savedInfo").textContent="Nothing saved yet. Type "+MODES[mode].noun+" below and click Save to reuse it later.";
 }
@@ -684,6 +873,20 @@ text.addEventListener("input",()=>{
 $("savedName").addEventListener("input",renderSaved);
 $("savedName").addEventListener("keydown",e=>{ if(e.key==="Enter") $("savedSave").click(); });
 $("savedFilter").addEventListener("input",renderSaved);
+
+/* ticked entries replace the Text box when printing; say so */
+function tickNote(){
+  const n=tickedItems().length;
+  $("savedInfo").textContent = n ? n+" ticked — the Print buttons print "+(n===1?"it":"these")+
+    ", not the Text box. Click a name to edit it." : "";
+  counts();
+}
+const shownItems = () => {
+  const q=$("savedFilter").value.trim().toLowerCase();
+  return saved[mode].filter(it=>!q||(it.name+" "+it.text.replace(/\*\*/g,"")).toLowerCase().includes(q));
+};
+$("savedAll").addEventListener("click",()=>{ shownItems().forEach(it=>ticked.add(it.name.toLowerCase())); renderSaved(); tickNote(); });
+$("savedNone").addEventListener("click",()=>{ ticked.clear(); renderSaved(); tickNote(); });
 
 /* backup: one JSON file with every saved item of every type */
 $("savedExport").addEventListener("click",()=>{
@@ -761,37 +964,55 @@ function lineToRuns(line){
   return runs.filter(r=>r.t.length);
 }
 
-/* draw the label to a canvas at 300 dpi (screen orientation) */
+/* draw the label to a canvas at 300 dpi (screen orientation), matching the preview */
+const SENDER_SCALE=0.7;
 function drawLabelCanvas(){
   const [W,H]=currentRoll();
-  const m=parseFloat($("margin").value)||0;
-  const wdots=Math.round(W/25.4*DPI), hdots=Math.round(H/25.4*DPI);
-  const pad=Math.round(m/25.4*DPI);
-  const fpx=(parseFloat($("size").value)||7)*DPI/72, lh=fpx*1.2, maxW=wdots-2*pad;
+  const m=parseFloat($("margin").value)||0, dots=mm=>Math.round(mm/25.4*DPI);
+  const wdots=dots(W), hdots=dots(H), pad=dots(m), parts=labelParts();
   const c=document.createElement("canvas"); c.width=wdots; c.height=hdots;
   const x=c.getContext("2d");
   x.fillStyle="#fff"; x.fillRect(0,0,wdots,hdots);
   x.fillStyle="#000"; x.textBaseline="top";
-  const setF=b=>x.font=(b?"bold ":"")+fpx+"px Arial,Helvetica,sans-serif";
-  const vlines=[];
-  labelText().split("\n").forEach(line=>{
-    const runs=lineToRuns(line); const toks=[];
-    runs.forEach(r=>r.t.split(/(\s+)/).forEach(s=>{ if(s.length) toks.push({t:s,b:r.b}); }));
-    if(!toks.length){ vlines.push([]); return; }
+
+  // QR code on the right, whole dots per module so it stays sharp
+  let right=wdots-pad;
+  const Q=parts.qr ? qrCode(parts.qr) : null;
+  if(Q){
+    const n=Q.length+2*QR_QUIET, mod=Math.max(1,Math.floor(dots(qrSideMM(W,H,m))/n)), side=mod*n;
+    const qx=wdots-pad-side, qy=Math.round((hdots-side)/2);
+    Q.forEach((row,j)=>row.forEach((on,i)=>{ if(on) x.fillRect(qx+(i+QR_QUIET)*mod,qy+(j+QR_QUIET)*mod,mod,mod); }));
+    right=qx-dots(QR_GAP);
+  }
+
+  const fpx=(parseFloat($("size").value)||7)*DPI/72, maxW=right-pad;
+  const setF=(b,sc)=>x.font=(b?"bold ":"")+(fpx*sc)+"px Arial,Helvetica,sans-serif";
+  const vlines=[];   // {toks, sc}
+  const wrap=(block,sc)=>block.split("\n").forEach(line=>{
+    const toks=[];
+    lineToRuns(line).forEach(r=>r.t.split(/(\s+)/).forEach(s=>{ if(s.length) toks.push({t:s,b:r.b}); }));
+    if(!toks.length){ vlines.push({toks:[],sc}); return; }
     let cur=[],curW=0;
-    toks.forEach(tk=>{ setF(tk.b); const w=x.measureText(tk.t).width;
-      if(curW+w>maxW && cur.length && !/^\s+$/.test(tk.t)){ vlines.push(cur); cur=[]; curW=0; }
+    toks.forEach(tk=>{ setF(tk.b,sc); const w=x.measureText(tk.t).width;
+      if(curW+w>maxW && cur.length && !/^\s+$/.test(tk.t)){ vlines.push({toks:cur,sc}); cur=[]; curW=0; }
       if(curW===0 && /^\s+$/.test(tk.t)) return;
       cur.push(tk); curW+=w;
     });
-    if(cur.length) vlines.push(cur);
+    if(cur.length) vlines.push({toks:cur,sc});
   });
-  let y=Math.max(pad,(hdots-vlines.length*lh)/2);
-  vlines.forEach(line=>{
-    let lineW=0; line.forEach(tk=>{setF(tk.b); lineW+=x.measureText(tk.t).width;});
-    let cx = align==="center" ? (wdots-lineW)/2 : align==="right" ? (wdots-pad-lineW) : pad;
-    line.forEach(tk=>{ setF(tk.b); x.fillText(tk.t,cx,y); cx+=x.measureText(tk.t).width; });
-    y+=lh;
+  if(parts.sender) wrap(parts.sender,SENDER_SCALE);
+  const nSender=vlines.length;
+  wrap(parts.body,1);
+
+  // sender block: its lines, then a rule; spacing as in the preview's CSS
+  const sfp=fpx*SENDER_SCALE, rule=Math.max(2,dots(0.25)), extra=nSender ? sfp*0.5+rule : 0;
+  let y=Math.max(pad,(hdots-vlines.reduce((h,l)=>h+fpx*l.sc*1.2,0)-extra)/2);
+  vlines.forEach((l,k)=>{
+    let lineW=0; l.toks.forEach(tk=>{ setF(tk.b,l.sc); lineW+=x.measureText(tk.t).width; });
+    let cx = align==="center" ? pad+(maxW-lineW)/2 : align==="right" ? right-lineW : pad;
+    l.toks.forEach(tk=>{ setF(tk.b,l.sc); x.fillText(tk.t,cx,y); cx+=x.measureText(tk.t).width; });
+    y+=fpx*l.sc*1.2;
+    if(k===nSender-1){ y+=sfp*0.2; x.fillRect(pad,Math.round(y),maxW,rule); y+=rule+sfp*0.3; }
   });
   return c;
 }
@@ -853,9 +1074,8 @@ async function usbConnect(){
 async function usbPrint(){
   if(!usbDev||usbEpOut==null){ ulog("Not connected."); return; }
   try{
-    if(!list){ draw(); await usbSendLabel(); }
-    else if(!list.sel.size) ulog("No addresses selected.");
-    else await eachSelected(usbSendLabel);
+    if(list && !list.sel.size) ulog("No addresses selected.");
+    else await eachLabel(usbSendLabel);
   }catch(e){ ulog("✖ print error: "+e.name+": "+e.message); }
 }
 
