@@ -18,7 +18,9 @@ DYMO Label v8 is a 32-bit-era app that breaks on recent macOS and Apple Silicon,
 - Roll presets for common DYMO labels (99010, 99012/30321, 99014, 11354, 11356) plus a custom W×H.
 - Exact-size output — the print page is generated at the label's real millimetre dimensions via CSS `@page`, so it prints 1:1 with no scaling.
 - **Auto-fit**: shrinks the font until the text fits the label.
-- **Allergen bolding** for UK/EU food labels (Ingredients type) — auto-bolds the 14 FSA allergens (egg, soya, milk, wheat, nuts…), or bold any words yourself with `**double asterisks**`.
+- **Allergen bolding** for UK/EU food labels (Ingredients type) — auto-bolds the 14 FSA allergens (egg, soya, milk, wheat, nuts…) and common foods made from them (butter, cheese, cream, yoghurt, whey, semolina, couscous…), or bold any words yourself with `**double asterisks**`. Plant-based look-alikes are left alone: *cocoa butter*, *coconut milk*, *cream of tartar*.
+- **Dates** — `{today}` prints today's date and `{today+30}` the date in 30 days (also `+2w`, `+6m`, `-1`), e.g. `Best before {today+30}`. Handy in a saved recipe.
+- **Copies** — print several of the same label in one go (or several of each, with an address list).
 - **Address lists** (Address type) — load a `.csv` or `.xlsx`, tick the rows you want, and print one label per row (see below).
 - Left / centre / right alignment, adjustable margin.
 - Remembers your last label of each type between sessions.
