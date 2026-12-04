@@ -13,18 +13,30 @@ DYMO Label v8 is a 32-bit-era app that breaks on recent macOS and Apple Silicon,
 ## Features
 
 - Runs entirely in the browser, offline, from one file. No install, no build step, no dependencies.
+- **Label types** — *Address*, *Ingredients* and *General*. Each type remembers its own roll, text, font size and alignment, so switching between address and food labels doesn't undo your setup.
+- **Address book / saved recipes** — save the current label under a name and reuse it with one click. Each type has its own list (see below).
 - Roll presets for common DYMO labels (99010, 99012/30321, 99014, 11354, 11356) plus a custom W×H.
 - Exact-size output — the print page is generated at the label's real millimetre dimensions via CSS `@page`, so it prints 1:1 with no scaling.
 - **Auto-fit**: shrinks the font until the text fits the label.
-- **Allergen bolding** for UK/EU food labels — auto-bolds the 14 FSA allergens (egg, soya, milk, wheat, nuts…), or bold any words yourself with `**double asterisks**`.
-- **Address lists** — load a `.csv` or `.xlsx`, tick the rows you want, and print one label per row (see below).
+- **Allergen bolding** for UK/EU food labels (Ingredients type) — auto-bolds the 14 FSA allergens (egg, soya, milk, wheat, nuts…), or bold any words yourself with `**double asterisks**`.
+- **Address lists** (Address type) — load a `.csv` or `.xlsx`, tick the rows you want, and print one label per row (see below).
 - Left / centre / right alignment, adjustable margin.
-- Remembers your last label between sessions.
+- Remembers your last label of each type between sessions.
 - **Direct USB printing (experimental)** — prints straight to the printer over WebUSB, with no OS print driver at all (see below).
+
+## Saving addresses and recipes
+
+Every label type has its own saved list: **Address book**, **Saved recipes** and **Saved labels**.
+
+- Type the label, then click **Save**. The name defaults to the first line (the recipient, for an address); type a different one in the name box if you like.
+- Click a saved entry to load it into the Text box. Edit it and click **Save** again to update it.
+- Click **×** to delete an entry. A search box appears once a list has more than six entries.
+
+Saved items live in this browser's local storage only. They are tied to this browser and to where `index.html` sits on disk, so moving the file or clearing site data loses them. Use **Export backup** to download everything as one `.json` file, and **Import backup** to load it back (entries with the same name are replaced).
 
 ## Printing from an address list
 
-Click **Load CSV / Excel…** and pick a `.csv` (comma, semicolon or tab separated) or an `.xlsx` (the first sheet is used). The file is read in the browser and never uploaded or stored.
+Pick the **Address** label type, then click **Load CSV / Excel…** and pick a `.csv` (comma, semicolon or tab separated) or an `.xlsx` (the first sheet is used). The file is read in the browser and never uploaded or stored.
 
 - The **Text** box becomes a template with one `{Column}` field per column. Rearrange the fields, put two on one line (`{City} {Postcode}`), add fixed text or `**bold**`, and delete the ones you don't want. Lines whose fields are empty for a row are left out.
 - Tick the rows to print; ticking one also previews it. **Filter** narrows a long list, and **Select all** applies to the rows currently shown.
@@ -49,11 +61,12 @@ Troubleshooting:
 
 Open `index.html` in Chrome, Edge, or Safari. Then:
 
-1. Choose your **label roll** (or Custom and enter the size in mm).
-2. Type or paste your **text**. Use blank/new lines for address labels; long ingredient lists wrap automatically.
-3. Optional: tick **Auto-bold UK allergens**, or wrap words in `**asterisks**` to bold them.
-4. Leave **Auto-fit** on, or untick it and set an exact font size.
-5. Click **Print / Save as PDF…**, choose your DYMO printer, and print at **100% / Actual size** (turn off "Scale to fit").
+1. Choose the **label type**: Address, Ingredients or General.
+2. Choose your **label roll** (or Custom and enter the size in mm).
+3. Type or paste your **text**, or click a saved entry. Use new lines for address labels; long ingredient lists wrap automatically.
+4. Optional: wrap words in `**asterisks**` to bold them. For Ingredients, allergens are bolded automatically.
+5. Leave **Auto-fit** on, or untick it and set an exact font size.
+6. Click **Print / Save as PDF…**, choose your DYMO printer, and print at **100% / Actual size** (turn off "Scale to fit").
 
 ### Print settings that matter
 
@@ -66,7 +79,7 @@ LabelPress depends on your OS still having a working print driver for the printe
 
 ## Contributing
 
-It's one file — `index.html`. Roll presets live in the `ROLLS` array and the allergen list in `ALLERGENS`, both near the top of the `<script>`. PRs welcome.
+It's one file — `index.html`. Roll presets live in the `ROLLS` array, the allergen list in `ALLERGENS`, and each label type's defaults in `MODES` / `DEFAULTS`, all near the top of the `<script>`. PRs welcome.
 
 ## License
 

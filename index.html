@@ -56,6 +56,17 @@
   .rows .chk.on{background:var(--bg)}
   .rows .chk input{flex:none}
   .rows .chk span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rows .item{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+  .rows .item:last-child{border-bottom:0}
+  .rows .item.on{background:var(--bg)}
+  .rows .item button{border:0;border-radius:0;background:none;padding:6px 9px;font-size:12.5px;
+    text-align:left;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rows .item .del{flex:none;color:var(--muted);font-size:15px;line-height:1;padding:6px 10px}
+  .rows .item .del:hover{color:#dc2626}
+  .rows .item small{color:var(--muted);margin-left:6px}
+  .list .save input{flex:1;min-width:0}
+  .list .save button{flex:none;padding:9px 16px}
+  .list .minor button{padding:5px;font-size:12px;color:var(--muted)}
   #batch{display:none}
   .dims{color:var(--muted);font-size:12.5px;text-align:center}
   /* label surface — rendered at real mm, scaled up on screen only */
@@ -102,6 +113,15 @@
 <div class="wrap">
   <div class="panel">
     <div>
+      <label class="f" id="modeLabel">Label type</label>
+      <div class="seg" id="mode" role="group" aria-labelledby="modeLabel">
+        <button data-v="address" aria-pressed="true">Address</button>
+        <button data-v="ingredients" aria-pressed="false">Ingredients</button>
+        <button data-v="general" aria-pressed="false">General</button>
+      </div>
+    </div>
+
+    <div>
       <label class="f" for="roll">Label roll</label>
       <select id="roll"></select>
       <div class="row" id="customDims" style="margin-top:10px;display:none">
@@ -111,8 +131,24 @@
       <div class="dims" id="dimLabel" style="text-align:left;margin-top:8px"></div>
     </div>
 
-    <div class="list">
-      <label class="f" for="listFile">Address list</label>
+    <div class="list" id="savedSection">
+      <label class="f" id="savedTitle" for="savedFilter">Address book</label>
+      <input type="text" id="savedFilter" placeholder="Search…" hidden>
+      <div class="rows" id="savedRows" hidden></div>
+      <div class="btns save">
+        <input type="text" id="savedName" placeholder="Name (default: first line)">
+        <button id="savedSave">Save</button>
+      </div>
+      <div class="hint" id="savedInfo"></div>
+      <div class="btns minor">
+        <button id="savedExport">Export backup</button>
+        <button id="savedImport">Import backup</button>
+      </div>
+      <input type="file" id="savedFile" accept=".json,application/json" hidden>
+    </div>
+
+    <div class="list" id="listSection">
+      <label class="f">Address list (CSV / Excel)</label>
       <div class="btns">
         <button id="listPick">Load CSV / Excel…</button>
         <button id="listClear" hidden>Remove list</button>
@@ -136,12 +172,12 @@
       <div class="hint" id="textHint">Wrap words in <code>**double asterisks**</code> to bold them manually.</div>
     </div>
 
-    <label class="chk"><input type="checkbox" id="allergen"> Auto-bold UK allergens (egg, soya, milk, wheat…)</label>
+    <label class="chk" id="allergenRow"><input type="checkbox" id="allergen" checked> Auto-bold UK allergens (egg, soya, milk, wheat…)</label>
 
     <div class="row">
       <div>
-        <label class="f" for="align">Align</label>
-        <div class="seg" id="align">
+        <label class="f" id="alignLabel">Align</label>
+        <div class="seg" id="align" role="group" aria-labelledby="alignLabel">
           <button data-v="left" aria-pressed="true">Left</button>
           <button data-v="center" aria-pressed="false">Center</button>
           <button data-v="right" aria-pressed="false">Right</button>
@@ -204,18 +240,35 @@ const ALLERGEN_RE = new RegExp("\\b("+ALLERGENS.join("|")+")\\b","gi");
 const $ = id => document.getElementById(id);
 const rollSel=$("roll"), text=$("text"), label=$("label"), inner=$("inner"), content=$("content");
 let align="left";
+let reqSize=7;        // the font size the user asked for; auto-fit only shrinks a copy of it
+
+/* ---- label types: each keeps its own settings, text and saved items ---- */
+const MODES = {
+  address:     {saved:"Address book",  noun:"an address"},
+  ingredients: {saved:"Saved recipes", noun:"a recipe"},
+  general:     {saved:"Saved labels",  noun:"a label"},
+};
+let mode="address";
 
 ROLLS.forEach((r,i)=>{const o=document.createElement("option");o.value=i;o.textContent=r[0];rollSel.appendChild(o);});
 rollSel.value=1; // default 89×36
 
 const DEFAULT_TEXT =
 "Consulate General of Italy\nPassport Office\n83-86 Farringdon St.\nEC4A 4BL – London";
-text.value = DEFAULT_TEXT;
+const BASE = {cw:"89",ch:"36",size:7,margin:"1.5",autofit:true,rotate:true};
+const DEFAULTS = {
+  address:     {roll:"1",align:"left",text:DEFAULT_TEXT},
+  ingredients: {roll:"3",align:"left",text:"**Lemon Drizzle Cake**\nIngredients: wheat flour, sugar, butter (milk), "+
+    "free-range eggs, lemon juice, baking powder.\nMay contain nuts."},
+  general:     {roll:"1",align:"center",text:"Spare keys\nShed & garage"},
+};
 
 function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 
+const boldAllergens = () => mode==="ingredients" && $("allergen").checked;
+
 function renderText(raw){
-  const auto = $("allergen").checked;
+  const auto = boldAllergens();
   const lines = raw.split("\n");
   return lines.map(line=>{
     // manual **bold** → split on ** toggling
@@ -277,7 +330,7 @@ function draw(){
   $("dimLabel").textContent = W+" × "+H+" mm";
 
   // font sizing
-  let pt = parseFloat($("size").value)||7;
+  const pt = reqSize;
   const applyPt = p => { inner.style.fontSize=p+"pt"; inner.style.lineHeight="1.2"; };
   applyPt(pt);
   if($("autofit").checked){
@@ -287,6 +340,7 @@ function draw(){
       : (fits()? "Fits at "+p+" pt." : "");
     $("size").value = p;
   } else {
+    $("size").value = pt;
     $("fitInfo").textContent = fits() ? "Fits at "+pt+" pt."
       : "⚠ Overflows at "+pt+" pt — enable Auto-fit or lower the size.";
   }
@@ -302,16 +356,21 @@ function draw(){
 }
 window.addEventListener("resize",draw);
 
+function syncCustom(){ $("customDims").style.display = ROLLS[+rollSel.value][1]===null ? "flex":"none"; }
+function setAlign(v){
+  align=v;
+  document.querySelectorAll("#align button").forEach(x=>x.setAttribute("aria-pressed", x.dataset.v===v));
+}
+
 // events
 [rollSel,text,$("allergen"),$("size"),$("margin"),$("autofit"),$("cw"),$("ch")]
   .forEach(el=>el.addEventListener("input",()=>{
-    $("customDims").style.display = ROLLS[+rollSel.value][1]===null ? "flex":"none";
-    draw();
+    if(el===$("size")) reqSize=parseFloat($("size").value)||7;
+    syncCustom(); draw(); persist();
   }));
+$("usbRotate").addEventListener("change",persist);
 document.querySelectorAll("#align button").forEach(b=>b.addEventListener("click",()=>{
-  align=b.dataset.v;
-  document.querySelectorAll("#align button").forEach(x=>x.setAttribute("aria-pressed", x===b));
-  draw();
+  setAlign(b.dataset.v); draw(); persist();
 }));
 $("printBtn").addEventListener("click",()=>{
   if(!list){ draw(); window.print(); return; }
@@ -417,7 +476,7 @@ async function loadList(file){
       .filter(r=>r.some(c=>c.trim()));
     if(!raw.length) throw new Error("No rows found in "+file.name+".");
     if(!list) plainText=text.value;
-    list={name:file.name,raw,size:$("size").value};
+    list={name:file.name,raw};
     $("listFilter").value="";
     buildList();
   }catch(e){ $("listInfo").textContent="✖ "+e.message; }
@@ -434,8 +493,8 @@ function buildList(){
   text.value=list.fields.map(f=>"{"+f+"}").join("\n");
   $("textHint").textContent="Template for every label. Fields: "+list.fields.map(f=>"{"+f+"}").join(" ")+
     " — rearrange them, put two on one line, or delete the ones you don't need. Empty lines are dropped.";
-  $("listBox").hidden=false; $("listClear").hidden=false;
-  renderRows(); $("size").value=list.size; draw();
+  $("listBox").hidden=false; $("listClear").hidden=false; $("savedSection").hidden=true;
+  renderRows(); draw();
 }
 
 function renderRows(){
@@ -451,7 +510,7 @@ function renderRows(){
     cb.addEventListener("change",()=>{
       cb.checked ? list.sel.add(i) : list.sel.delete(i);
       box.querySelectorAll(".on").forEach(x=>x.classList.remove("on")); el.classList.add("on");
-      activeRow=i; $("size").value=list.size; draw(); counts();
+      activeRow=i; draw(); counts();
     });
     el.append(cb,sp); box.appendChild(el);
   });
@@ -471,8 +530,8 @@ function counts(){
 async function eachSelected(fn){
   const keep=activeRow;
   try{
-    for(const i of [...list.sel].sort((a,b)=>a-b)){ activeRow=i; $("size").value=list.size; draw(); await fn(); }
-  }finally{ activeRow=keep; $("size").value=list.size; draw(); }
+    for(const i of [...list.sel].sort((a,b)=>a-b)){ activeRow=i; draw(); await fn(); }
+  }finally{ activeRow=keep; draw(); }
 }
 
 $("listPick").addEventListener("click",()=>$("listFile").click());
@@ -481,32 +540,159 @@ $("listHeader").addEventListener("change",buildList);
 $("listFilter").addEventListener("input",renderRows);
 $("listAll").addEventListener("click",()=>{ list.shown.forEach(i=>list.sel.add(i)); renderRows(); });
 $("listNone").addEventListener("click",()=>{ list.shown.forEach(i=>list.sel.delete(i)); renderRows(); });
-$("listClear").addEventListener("click",()=>{
-  $("size").value=list.size; list=null; text.value=plainText;
+function clearList(){
+  list=null; text.value=plainText;
   $("textHint").innerHTML=TEXT_HINT; $("listBox").hidden=true; $("listClear").hidden=true;
-  counts(); draw();
-});
-// auto-fit shrinks the size field per label; remember what the user actually asked for
-$("size").addEventListener("input",()=>{ if(list) list.size=$("size").value; });
+  $("savedSection").hidden=false; counts(); draw();
+}
+$("listClear").addEventListener("click",clearList);
 
-// restore last settings (optional, degrades gracefully)
+/* ---- per-type settings: switching type swaps the whole set ---- */
+let profiles={};      // mode → last settings used for that label type
+
+function snapshot(){
+  return {roll:rollSel.value,cw:$("cw").value,ch:$("ch").value,text:list?plainText:text.value,
+    size:reqSize,margin:$("margin").value,autofit:$("autofit").checked,align,rotate:$("usbRotate").checked};
+}
+function applyProfile(p){
+  const q=Object.assign({},BASE,DEFAULTS[mode]);
+  for(const k in p||{}) if(p[k]!=null) q[k]=p[k];
+  rollSel.value = ROLLS[+q.roll] ? q.roll : DEFAULTS[mode].roll;
+  $("cw").value=q.cw; $("ch").value=q.ch; text.value=q.text;
+  reqSize=parseFloat(q.size)||7; $("size").value=reqSize; $("margin").value=q.margin;
+  $("autofit").checked=!!q.autofit; $("usbRotate").checked=!!q.rotate; setAlign(q.align);
+}
+function persist(){
+  try{
+    profiles[mode]=snapshot();
+    localStorage.setItem("labelpress",JSON.stringify({v:2,mode,allergen:$("allergen").checked,profiles}));
+  }catch(e){}
+}
+function showMode(){
+  document.querySelectorAll("#mode button").forEach(x=>x.setAttribute("aria-pressed", x.dataset.v===mode));
+  $("listSection").hidden = mode!=="address";
+  $("allergenRow").hidden = mode!=="ingredients";
+  $("savedTitle").textContent = MODES[mode].saved;
+  $("savedFilter").value=""; $("savedInfo").textContent="";
+  $("savedName").value=""; renderSaved();
+}
+function setMode(m){
+  if(m===mode) return;
+  if(list) clearList();           // an address list belongs to the Address type
+  profiles[mode]=snapshot();
+  mode=m; applyProfile(profiles[m]); showMode(); syncCustom(); draw(); persist();
+}
+document.querySelectorAll("#mode button").forEach(b=>b.addEventListener("click",()=>setMode(b.dataset.v)));
+
+/* ---- saved addresses / recipes / labels, kept in this browser ---- */
+let saved={address:[],ingredients:[],general:[]};
+const validItem = it => it && typeof it.name==="string" && typeof it.text==="string" && it.name.trim();
+
+function storeSaved(){
+  try{ localStorage.setItem("labelpress.saved",JSON.stringify(saved)); }
+  catch(e){ $("savedInfo").textContent="✖ Couldn't save — browser storage is full or blocked."; }
+}
+const defaultName = t => (t.split("\n").map(l=>l.replace(/\*\*/g,"").trim()).find(Boolean)||"").slice(0,60);
+
+function renderSaved(){
+  const items=saved[mode], box=$("savedRows"), q=$("savedFilter").value.trim().toLowerCase();
+  const cur=$("savedName").value.trim().toLowerCase();
+  box.textContent="";
+  $("savedFilter").hidden = items.length<=6;
+  items.forEach((it,i)=>{
+    const flat=it.text.replace(/\*\*/g,"").replace(/\s*\n\s*/g,", ");
+    if(q && !(it.name+" "+flat).toLowerCase().includes(q)) return;
+    const row=document.createElement("div"), load=document.createElement("button"),
+          del=document.createElement("button"), sm=document.createElement("small");
+    row.className="item"+(it.name.toLowerCase()===cur?" on":"");
+    load.style.flex="1"; load.title=it.text.replace(/\*\*/g,"");
+    sm.textContent=flat.startsWith(it.name) ? flat.slice(it.name.length).replace(/^[,\s]+/,"") : flat;
+    load.append(it.name,sm);
+    load.addEventListener("click",()=>{
+      text.value=it.text; $("savedName").value=it.name;
+      $("savedInfo").textContent=""; renderSaved(); draw(); persist();
+    });
+    del.className="del"; del.textContent="×"; del.title="Delete "+it.name;
+    del.setAttribute("aria-label","Delete "+it.name);
+    del.addEventListener("click",()=>{
+      if(!confirm("Delete “"+it.name+"” from "+MODES[mode].saved.toLowerCase()+"?")) return;
+      saved[mode].splice(i,1); storeSaved(); renderSaved();
+      $("savedInfo").textContent="Deleted “"+it.name+"”.";
+    });
+    row.append(load,del); box.appendChild(row);
+  });
+  $("savedRows").hidden=!box.children.length;
+  if(!items.length && !$("savedInfo").textContent)
+    $("savedInfo").textContent="Nothing saved yet. Type "+MODES[mode].noun+" below and click Save to reuse it later.";
+}
+
+$("savedSave").addEventListener("click",()=>{
+  const t=text.value.replace(/\s+$/,"");
+  const name=$("savedName").value.trim()||defaultName(t);
+  if(!t.trim()||!name){ $("savedInfo").textContent="Type something in the Text box first."; return; }
+  const items=saved[mode], i=items.findIndex(it=>it.name.toLowerCase()===name.toLowerCase());
+  if(i>=0 && items[i].text!==t && !confirm("Replace the saved “"+items[i].name+"” with the current text?")) return;
+  if(i>=0) items[i]={name,text:t}; else items.push({name,text:t});
+  items.sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
+  $("savedName").value=name; storeSaved();
+  $("savedInfo").textContent=(i>=0?"Updated “":"Saved “")+name+"”.";
+  renderSaved();
+});
+/* the name box follows the text: once you start a different address, an
+   auto-named entry (name = its first line) is no longer the one being edited */
+text.addEventListener("input",()=>{
+  const nm=$("savedName").value.trim(); if(!nm) return;
+  const it=saved[mode].find(x=>x.name.toLowerCase()===nm.toLowerCase());
+  if(it && defaultName(it.text)===it.name && defaultName(text.value)!==it.name){
+    $("savedName").value=""; renderSaved();
+  }
+});
+$("savedName").addEventListener("input",renderSaved);
+$("savedName").addEventListener("keydown",e=>{ if(e.key==="Enter") $("savedSave").click(); });
+$("savedFilter").addEventListener("input",renderSaved);
+
+/* backup: one JSON file with every saved item of every type */
+$("savedExport").addEventListener("click",()=>{
+  const blob=new Blob([JSON.stringify({app:"labelpress",version:1,saved},null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob); a.download="labelpress-backup.json"; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+$("savedImport").addEventListener("click",()=>$("savedFile").click());
+$("savedFile").addEventListener("change",async e=>{
+  const f=e.target.files[0]; e.target.value=""; if(!f) return;
+  try{
+    const data=JSON.parse(await f.text()), src=data&&data.saved;
+    if(!src||typeof src!=="object") throw new Error("not a LabelPress backup");
+    let n=0;
+    for(const m in MODES) (Array.isArray(src[m])?src[m]:[]).filter(validItem).forEach(it=>{
+      const items=saved[m], name=it.name.trim(), i=items.findIndex(x=>x.name.toLowerCase()===name.toLowerCase());
+      if(i>=0) items[i]={name,text:it.text}; else items.push({name,text:it.text});
+      n++;
+    });
+    for(const m in MODES) saved[m].sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
+    storeSaved(); $("savedInfo").textContent="Imported "+n+" item"+(n===1?"":"s")+"."; renderSaved();
+  }catch(err){ $("savedInfo").textContent="✖ Couldn't import "+f.name+": "+err.message+"."; }
+});
+
+/* ---- restore last session (degrades gracefully) ---- */
 try{
   const s=JSON.parse(localStorage.getItem("labelpress")||"{}");
-  if(s.roll!=null)rollSel.value=s.roll;
-  if(s.text!=null)text.value=s.text;
-  if(s.size!=null)$("size").value=s.size;
-  if(s.margin!=null)$("margin").value=s.margin;
-  if(s.allergen!=null)$("allergen").checked=s.allergen;
-  if(s.autofit!=null)$("autofit").checked=s.autofit;
-  if(s.align!=null){align=s.align;
-    document.querySelectorAll("#align button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.v===align));}
+  if(s.v===2){
+    if(MODES[s.mode]) mode=s.mode;
+    profiles=s.profiles&&typeof s.profiles==="object" ? s.profiles : {};
+  }else if(s.text!=null){          // settings from before label types existed
+    mode=s.allergen ? "ingredients" : "address";
+    profiles[mode]={roll:s.roll,text:s.text,size:s.size,margin:s.margin,autofit:s.autofit,align:s.align};
+  }
+  if(s.allergen!=null) $("allergen").checked=s.allergen;
+  const sv=JSON.parse(localStorage.getItem("labelpress.saved")||"{}");
+  for(const m in MODES) if(Array.isArray(sv[m])) saved[m]=sv[m].filter(validItem);
 }catch(e){}
-window.addEventListener("beforeunload",()=>{try{
-  localStorage.setItem("labelpress",JSON.stringify({roll:rollSel.value,text:list?plainText:text.value,
-    size:list?list.size:$("size").value,margin:$("margin").value,allergen:$("allergen").checked,
-    autofit:$("autofit").checked,align}));}catch(e){}});
+window.addEventListener("beforeunload",persist);
 
-$("customDims").style.display = ROLLS[+rollSel.value][1]===null ? "flex":"none";
+applyProfile(profiles[mode]);
+showMode(); syncCustom();
 draw();
 
 /* ================= WebUSB direct printing (experimental) =================
@@ -524,7 +710,7 @@ const usbStateEl=()=>$("usbState");
 /* split one text line into styled runs {t, b(old)} using the same
    manual-** and allergen rules as the on-screen render */
 function lineToRuns(line){
-  const auto=$("allergen").checked;
+  const auto=boldAllergens();
   const parts=line.split("**");
   const runs=[];
   parts.forEach((p,i)=>{
