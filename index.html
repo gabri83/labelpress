@@ -169,7 +169,8 @@
     <div>
       <label class="f" for="text">Text</label>
       <textarea id="text" spellcheck="false"></textarea>
-      <div class="hint" id="textHint">Wrap words in <code>**double asterisks**</code> to bold them manually.</div>
+      <div class="hint" id="textHint">Wrap words in <code>**double asterisks**</code> to bold them manually.
+        <code>{today}</code> prints today's date; <code>{today+30}</code> the date in 30 days (also <code>+2w</code>, <code>+6m</code>).</div>
     </div>
 
     <label class="chk" id="allergenRow"><input type="checkbox" id="allergen" checked> Auto-bold UK allergens (egg, soya, milk, wheat…)</label>
@@ -193,6 +194,10 @@
       <div>
         <label class="f" for="margin">Margin mm</label>
         <input type="number" id="margin" value="1.5" min="0" max="10" step="0.5">
+      </div>
+      <div>
+        <label class="f" for="copies">Copies</label>
+        <input type="number" id="copies" value="1" min="1" max="999" step="1">
       </div>
     </div>
     <label class="chk"><input type="checkbox" id="autofit" checked> Auto-fit: shrink font until it fits</label>
@@ -229,13 +234,24 @@ const ROLLS = [
   ["Custom…", null, null],
 ];
 
-/* ---- UK FSA 14 allergens (whole-word, case-insensitive) ---- */
-const ALLERGENS = ["eggs?","milk","soya?","soybeans?","wheat","gluten","barley","rye",
-  "oats?","spelt","kamut","peanuts?","almonds?","hazelnuts?","walnuts?","cashews?",
-  "pecans?","pistachios?","macadamias?","brazil nuts?","fish","crustaceans?","prawns?",
-  "crabs?","lobster","molluscs?","mussels?","oysters?","squid","celery","mustard",
-  "sesame","lupin","sulphites?","sulphur dioxide","sulfites?"];
-const ALLERGEN_RE = new RegExp("\\b("+ALLERGENS.join("|")+")\\b","gi");
+/* ---- UK FSA 14 allergens (whole-word, case-insensitive) ----
+   Dairy words are skipped after a plant name: "cocoa butter", "coconut milk"
+   and "cream of tartar" contain no milk. */
+const PLANT = "(?<!\\b(?:cocoa|shea|coconut|peanut|nut|almond|cashew|hazelnut|oat|rice|soya?|plant|apple) )";
+const ALLERGENS = [
+  // cereals containing gluten
+  "wheat","gluten","barley","rye","oats?","spelt","kamut","semolina","durum","couscous","bulgu?r",
+  // milk, and foods made from it
+  PLANT+"milk", PLANT+"butter", "buttermilk", "cheeses?", PLANT+"creams?(?! of tartar)",
+  PLANT+"yog(?:h)?urts?", "whey", "caseins?", "caseinates?", "lactose", "ghee",
+  // nuts
+  "peanuts?","nuts?","almonds?","hazelnuts?","walnuts?","cashews?","pecans?","pistachios?",
+  "macadamias?","brazil nuts?",
+  // everything else
+  "eggs?","soya?","soybeans?","fish","crustaceans?","prawns?","crabs?","lobster","molluscs?",
+  "mussels?","oysters?","squid","celery","celeriac","mustard","sesame","lupin",
+  "sulphites?","sulphur dioxide","sulfites?"];
+const ALLERGEN_RE = new RegExp("\\b(?:"+ALLERGENS.join("|")+")\\b","gi");
 
 const $ = id => document.getElementById(id);
 const rollSel=$("roll"), text=$("text"), label=$("label"), inner=$("inner"), content=$("content");
@@ -275,7 +291,7 @@ function renderText(raw){
     const parts = line.split("**");
     const html = parts.map((p,i)=>{
       let seg = esc(p);
-      if(auto) seg = seg.replace(ALLERGEN_RE, "<strong>$1</strong>");
+      if(auto) seg = seg.replace(ALLERGEN_RE, "<strong>$&</strong>");
       return (i%2===1) ? "<strong>"+seg+"</strong>" : seg;
     }).join("");
     return html==="" ? "&nbsp;" : html;
@@ -313,8 +329,20 @@ function merge(tpl,row){
   return out.join("\n");
 }
 
+/* {today}, {today+30}, {today+2w}, {today+6m}, {today-1} → "4 Dec 2026" */
+function fillDates(s){
+  return s.replace(/\{today(?:\s*([+-])\s*(\d+)\s*([dwm]?))?\}/gi,(m,sign,n,unit)=>{
+    const d=new Date(), k=(sign==="-"?-1:1)*(+n||0);
+    if(/m/i.test(unit||"")){   // 31 Jan + 1 month = 28 Feb, never 3 Mar
+      const day=d.getDate(); d.setDate(1); d.setMonth(d.getMonth()+k);
+      d.setDate(Math.min(day, new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));
+    } else d.setDate(d.getDate()+k*(/w/i.test(unit||"")?7:1));
+    return d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+  });
+}
+
 function labelText(){
-  return list&&list.rows.length ? merge(text.value,list.rows[activeRow]) : text.value;
+  return fillDates(list&&list.rows.length ? merge(text.value,list.rows[activeRow]) : text.value);
 }
 
 function draw(){
@@ -372,15 +400,21 @@ $("usbRotate").addEventListener("change",persist);
 document.querySelectorAll("#align button").forEach(b=>b.addEventListener("click",()=>{
   setAlign(b.dataset.v); draw(); persist();
 }));
-$("printBtn").addEventListener("click",()=>{
-  if(!list){ draw(); window.print(); return; }
-  // one fitted copy of the label per selected row, each on its own page
+const copies = () => Math.max(1, Math.min(999, parseInt($("copies").value,10)||1));
+$("copies").addEventListener("input",()=>counts());
+
+$("printBtn").addEventListener("click",async()=>{
+  const n=copies();
+  if(!list && n===1){ draw(); window.print(); return; }
+  // fitted copies of the label (per selected row, for a list), each on its own page
   const batch=$("batch"); batch.textContent="";
-  eachSelected(()=>{
-    const n=label.cloneNode(true);
-    n.removeAttribute("id"); n.querySelectorAll("[id]").forEach(e=>e.removeAttribute("id"));
-    batch.appendChild(n);
-  }).then(()=>{ document.body.classList.add("batch"); window.print(); });
+  const add=()=>{ for(let k=0;k<n;k++){
+    const c=label.cloneNode(true);
+    c.removeAttribute("id"); c.querySelectorAll("[id]").forEach(e=>e.removeAttribute("id"));
+    batch.appendChild(c);
+  }};
+  if(list) await eachSelected(add); else { draw(); add(); }
+  document.body.classList.add("batch"); window.print();
 });
 window.addEventListener("afterprint",()=>{ document.body.classList.remove("batch"); $("batch").textContent=""; });
 
@@ -492,7 +526,7 @@ function buildList(){
   list.sel=new Set(); activeRow=0;
   text.value=list.fields.map(f=>"{"+f+"}").join("\n");
   $("textHint").textContent="Template for every label. Fields: "+list.fields.map(f=>"{"+f+"}").join(" ")+
-    " — rearrange them, put two on one line, or delete the ones you don't need. Empty lines are dropped.";
+    " — rearrange them, put two on one line, or delete the ones you don't need. Empty lines are dropped. {today} adds the date.";
   $("listBox").hidden=false; $("listClear").hidden=false; $("savedSection").hidden=true;
   renderRows(); draw();
 }
@@ -518,10 +552,10 @@ function renderRows(){
 }
 
 function counts(){
-  const n=list?list.sel.size:0, s=n===1?"":"s";
-  $("printBtn").textContent=list ? "Print "+n+" label"+s+"…" : "Print / Save as PDF…";
+  const n=list?list.sel.size:0, total=(list?n:1)*copies(), s=total===1?"":"s";
+  $("printBtn").textContent=list||total>1 ? "Print "+total+" label"+s+"…" : "Print / Save as PDF…";
   $("printBtn").disabled=!!list&&!n;
-  $("usbPrint").textContent=list ? "Print "+n+" via USB" : "Print via USB";
+  $("usbPrint").textContent=list||total>1 ? "Print "+total+" via USB" : "Print via USB";
   $("listInfo").textContent=list ? list.name+": "+n+" of "+list.rows.length+" selected. Tick a row to preview it."
     : LIST_HINT;
 }
@@ -693,7 +727,7 @@ window.addEventListener("beforeunload",persist);
 
 applyProfile(profiles[mode]);
 showMode(); syncCustom();
-draw();
+draw(); counts();
 
 /* ================= WebUSB direct printing (experimental) =================
    Renders the label to a 300 dpi 1-bit bitmap and streams the DYMO
@@ -825,7 +859,7 @@ async function usbPrint(){
   }catch(e){ ulog("✖ print error: "+e.name+": "+e.message); }
 }
 
-/* send the label currently drawn in the preview as one print job */
+/* send the label currently drawn in the preview, once per copy */
 async function usbSendLabel(){
   const canvas=rasterize($("usbRotate").checked);
   const {bpl,lines,rows}=packRaster(canvas);
@@ -836,9 +870,10 @@ async function usbSendLabel(){
   out.push(ESC,0x4c, lines&0xff,(lines>>8)&0xff);    // label length (lines)
   for(const r of rows){ out.push(SYN); for(const b of r) out.push(b); }
   out.push(ESC,0x45);                                // form feed
-  const buf=new Uint8Array(out), CH=16384;
-  for(let o=0;o<buf.length;o+=CH) await usbDev.transferOut(usbEpOut, buf.slice(o,o+CH));
-  ulog("✓ Sent "+buf.length+" bytes. Check the printer.");
+  const buf=new Uint8Array(out), CH=16384, n=copies();
+  for(let k=0;k<n;k++)
+    for(let o=0;o<buf.length;o+=CH) await usbDev.transferOut(usbEpOut, buf.slice(o,o+CH));
+  ulog("✓ Sent "+(n>1?n+" × ":"")+buf.length+" bytes. Check the printer.");
 }
 
 $("usbConnect").addEventListener("click",usbConnect);
